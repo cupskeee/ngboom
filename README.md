@@ -38,8 +38,8 @@ Linux and Windows are next.
 | | System audio | WAV files and C library |
 | --- | --- | --- |
 | **macOS** | Experimental, 14.2 or later | Works |
-| **Linux** | Planned: LV2 or LADSPA plugin under PipeWire | Builds; not tested yet |
-| **Windows** | Planned: Audio Processing Object (APO) | Builds; not tested yet |
+| **Linux** | Planned: LV2 or LADSPA plugin under PipeWire | Works; tested in CI only |
+| **Windows** | Planned: Audio Processing Object (APO) | Works; tested in CI only |
 
 ## Get started
 
