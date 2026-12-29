@@ -355,7 +355,7 @@ mod tests {
             .flat_map(|s| [s, s * 0.125])
             .collect();
         lim.process(&mut x);
-        for f in x.chunks_exact(2) {
+        for f in x.as_chunks::<2>().0 {
             assert!((f[0] * 0.125 - f[1]).abs() < 1e-6);
         }
     }

@@ -107,9 +107,8 @@ limiter = on
 
 ## How it works
 
-```mermaid
-flowchart LR
-    A[Sound in] --> B[Preamp] --> C[Equalizer] --> D[Boost] --> E[Limiter] --> F[Sound out]
+```text
+sound in → preamp → equalizer → boost → limiter → sound out
 ```
 
 Neighbouring bands of a graphic equalizer overlap, so filters set directly to

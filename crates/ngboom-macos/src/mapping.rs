@@ -59,7 +59,7 @@ pub fn read_channel<'a>(
     stereo: &mut [f32],
     side: usize,
 ) {
-    let mut frames = stereo.chunks_exact_mut(2);
+    let mut frames = stereo.as_chunks_mut::<2>().0.iter_mut();
     if let Some((buffer, offset)) = locate(buffers, channel) {
         let source = buffer.samples.chunks_exact(buffer.channels).skip(start);
         // `source` first: zip then never consumes a stereo frame it cannot fill.

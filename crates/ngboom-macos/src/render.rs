@@ -129,7 +129,7 @@ impl Mapping {
             input_peak = input_peak.max(peak(block));
             process(block);
             output_peak = output_peak.max(peak(block));
-            let pairs = block.chunks_exact(2);
+            let pairs = block.as_chunks::<2>().0.iter();
             match self.route {
                 Route::Mono => {
                     let mix = pairs.map(|f| 0.5 * (f[0] + f[1]));

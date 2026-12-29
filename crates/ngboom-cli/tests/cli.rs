@@ -157,9 +157,9 @@ fn padded_samples_and_odd_chunks_are_read_correctly() {
     assert!(run.status.success(), "{stderr}");
     let out = std::fs::read(&output).unwrap();
     assert_eq!(out[12..60], wav[24..72], "format chunk");
-    let back = out[out.len() - 4_000..].chunks_exact(4);
+    let back = out[out.len() - 4_000..].as_chunks::<4>().0;
     for (a, b) in samples.iter().zip(back) {
-        let b = i32::from_le_bytes(b.try_into().unwrap());
+        let b = i32::from_le_bytes(*b);
         assert_eq!(b & 0xFF, 0);
         assert!((a - b).abs() <= 1 << 12, "{a} {b}");
     }
