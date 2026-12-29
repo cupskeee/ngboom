@@ -1,0 +1,11 @@
+[package]
+name = "ngboom-core"
+description = "Portable no_std audio enhancement core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+libm = "0.2"

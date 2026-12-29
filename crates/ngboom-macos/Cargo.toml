@@ -1,0 +1,11 @@
+[package]
+name = "ngboom-macos"
+description = "System-wide audio processing on macOS with Core Audio process taps"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ngboom-core.workspace = true

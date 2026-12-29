@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/cupskeee/ngboom"
+
+[workspace.dependencies]
+ngboom-core = { path = "crates/ngboom-core" }
+ngboom-macos = { path = "crates/ngboom-macos" }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+# Unwinding stays on: adapters loaded into a host audio process must catch
+# panics at the boundary and pass audio through, never abort the host.
+panic = "unwind"

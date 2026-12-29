@@ -1,0 +1,33 @@
+name: Bug report
+description: Something does not work or sounds wrong
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened?
+      description: Include what you expected. For sound problems, describe what you hear.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Command and settings
+      description: The full command, and the settings file if you use one.
+      render: sh
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: System
+      placeholder: macOS 15.2, Apple M2, Ngboom commit 1a2b3c4
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Audio device
+      description: For live audio, the output device, how it is connected and its sample rate.
+      placeholder: Bluetooth headphones, 44.1 kHz
+  - type: textarea
+    attributes:
+      label: Log
+      description: The output of `ngboom`, for example /tmp/ngboom.log.
+      render: text
