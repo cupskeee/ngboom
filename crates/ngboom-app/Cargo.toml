@@ -1,0 +1,27 @@
+[package]
+name = "ngboom-app"
+description = "Ngboom in the menu bar: boost, presets and equalizer for everything the Mac plays"
+version.workspace = true
+edition.workspace = true
+# egui needs a newer Rust than the other crates.
+rust-version = "1.95"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+# `ngboom-app panel --show STATE --shot FILE.png`, for looking at the panel without a session.
+shots = ["dep:png"]
+
+# Only macOS has system audio so far. The panel itself is portable.
+[target.'cfg(target_os = "macos")'.dependencies]
+ngboom-core.workspace = true
+ngboom-macos.workspace = true
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "accesskit"] }
+libc = "0.2"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSButton", "NSControl", "NSResponder", "NSScreen", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSGeometry"] }
+png = { version = "0.18", optional = true }
+tray-icon = { version = "0.29", default-features = false }
+winit = { version = "0.30", default-features = false }

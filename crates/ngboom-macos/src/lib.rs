@@ -50,6 +50,18 @@ pub struct Stats {
     pub faults: u64,
 }
 
+/// An output device.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Output {
+    /// Stays the same when the device is reconnected. Empty if macOS does not give one.
+    pub uid: String,
+    pub name: String,
+}
+
+/// Called with the output device before anything plays on it. Settings stored here are in
+/// effect from the first sample, so a boost can be lowered before it reaches a new device.
+pub type BeforeOutput = Box<dyn FnMut(&Output) + Send + Sync>;
+
 /// Everything the pipeline was built for. Any difference later means it must be rebuilt.
 #[derive(Debug, PartialEq)]
 struct Layout {
@@ -116,6 +128,26 @@ impl Layout {
         let first = before.sum::<u32>() as usize;
         [first, first + usize::from(self.tap.channels > 1)]
     }
+}
+
+/// The global tap can run at another rate than the output device: 48 kHz while Bluetooth
+/// headphones play at 44.1 kHz. A tap on the device itself has the device's rate, but also its
+/// channels, so it is only used where that means one mono or stereo stream.
+fn open_tap(device: ObjectId, mute: bool) -> Result<Tap, Error> {
+    let own = sys::own_process_object()?;
+    let tap = Tap::global(own, mute)?;
+    let format: StreamFormat = get(tap.0, b"tfmt", sys::GLOBAL)?;
+    let rate: f64 = get(device, b"nsrt", sys::GLOBAL)?;
+    let (outputs, _) = read_streams(device, OUTPUT)?;
+    if needs_device_tap(format.sample_rate, rate, &outputs) {
+        drop(tap);
+        return Tap::on_device(own, mute, device);
+    }
+    Ok(tap)
+}
+
+fn needs_device_tap(tap_rate: f64, device_rate: f64, outputs: &[StreamFormat]) -> bool {
+    (tap_rate - device_rate).abs() > 0.5 && matches!(outputs, [only] if only.channels <= 2)
 }
 
 fn read_streams(
@@ -225,14 +257,16 @@ struct Pipeline {
 impl Pipeline {
     // On an early return the locals drop in reverse order: callback, aggregate device, tap.
     /// `live`: mute the other processes and play their processed sound instead.
+    /// Sets `refused` if it fails because of what `device` is or offers.
     fn start(
+        device: ObjectId,
         settings: &Arc<SharedSettings>,
         counters: &Arc<Counters>,
         live: bool,
+        refused: &mut bool,
     ) -> Result<Self, Error> {
         static SERIAL: AtomicU32 = AtomicU32::new(0);
-        let device = sys::default_output_device()?;
-        let tap = Tap::new(sys::own_process_object()?, live)?;
+        let tap = open_tap(device, live)?;
         let serial = SERIAL.fetch_add(1, Relaxed);
         let uid = format!("io.github.ngboom.{}.{serial}", std::process::id());
         let aggregate = Aggregate::new(device, &tap, &uid)?;
@@ -241,7 +275,10 @@ impl Pipeline {
         let layout = loop {
             match Layout::read(device, aggregate.0, tap.0) {
                 Ok(layout) => break layout,
-                Err(e) if Instant::now() >= deadline => return Err(e),
+                Err(e) if Instant::now() >= deadline => {
+                    *refused = true;
+                    return Err(e);
+                }
                 Err(_) => std::thread::sleep(Duration::from_millis(10)),
             }
         };
@@ -300,25 +337,73 @@ pub struct Session {
     /// How the next pipeline starts.
     live: bool,
     failure: Option<(Instant, String)>,
+    refused: bool,
+    output: Option<Output>,
+    before_output: BeforeOutput,
     // Last, so another session cannot start before this one is gone.
     _lock: InstanceLock,
 }
 
 impl Session {
     pub fn start(settings: Arc<SharedSettings>) -> Result<Self, Error> {
+        let mut session = Self::open(settings, Box::new(|_| {}))?;
+        session.build()?;
+        Ok(session)
+    }
+
+    /// Like `start`, but leaves starting to the first `poll`, so that a problem with the output
+    /// device does not end the session.
+    pub fn open(settings: Arc<SharedSettings>, before_output: BeforeOutput) -> Result<Self, Error> {
         sys::require_supported_os()?;
         let lock = InstanceLock::acquire()?;
         sys::use_hal_notification_thread();
-        let counters = Arc::default();
         Ok(Self {
-            pipeline: Some(Pipeline::start(&settings, &counters, false)?),
+            pipeline: None,
             settings,
-            counters,
+            counters: Arc::default(),
             live: false,
             failure: None,
+            refused: false,
+            output: None,
+            before_output,
             _lock: lock,
         })
     }
+
+    fn build(&mut self) -> Result<(), Error> {
+        // The old tap must be gone first, or the new one would capture nothing.
+        self.pipeline = None;
+        self.refused = false;
+        let device = sys::default_output_device()?;
+        let output = self.output.insert(sys::output(device));
+        (self.before_output)(output);
+        self.pipeline = Some(Pipeline::start(
+            device,
+            &self.settings,
+            &self.counters,
+            self.live,
+            &mut self.refused,
+        )?);
+        Ok(())
+    }
+
+    /// The output device last used or tried.
+    pub fn output(&self) -> Option<&Output> {
+        self.output.as_ref()
+    }
+
+    /// Whether the last error came from the output device itself, so that only another device
+    /// or other device settings will help.
+    pub fn refused(&self) -> bool {
+        self.refused
+    }
+
+    /// Whether another process has audio output running, even if it plays silence. If this
+    /// stays true while nothing is captured, macOS may be withholding the permission.
+    pub fn others_playing(&self) -> bool {
+        sys::others_playing()
+    }
+
     pub fn stats(&self) -> Stats {
         let c = &self.counters;
         let running = self.pipeline.as_ref();
@@ -355,11 +440,8 @@ impl Session {
         {
             return Err(Error(message.clone()));
         }
-        // The old tap must be gone first, or the new one would capture nothing.
-        self.pipeline = None;
-        match Pipeline::start(&self.settings, &self.counters, self.live) {
-            Ok(pipeline) => {
-                self.pipeline = Some(pipeline);
+        match self.build() {
+            Ok(()) => {
                 self.failure = None;
                 Ok(())
             }
@@ -400,6 +482,20 @@ mod tests {
         assert_eq!(layout.tap_channels(), [1, 1]);
         layout.tap_stream = 0;
         assert_eq!(layout.tap_channels(), [0, 0]);
+    }
+
+    #[test]
+    fn device_tap_only_for_another_rate_and_one_small_stream() {
+        let format = |channels| StreamFormat {
+            channels,
+            ..Default::default()
+        };
+        assert!(needs_device_tap(48e3, 44.1e3, &[format(2)]));
+        assert!(needs_device_tap(48e3, 16e3, &[format(1)]));
+        assert!(!needs_device_tap(48e3, 48e3, &[format(2)]));
+        assert!(!needs_device_tap(48e3, 44.1e3, &[format(6)]));
+        assert!(!needs_device_tap(48e3, 44.1e3, &[format(2), format(2)]));
+        assert!(!needs_device_tap(48e3, 44.1e3, &[]));
     }
 
     /// `next` with an unchanged device; `playing` is what other processes claim.
@@ -492,9 +588,42 @@ mod tests {
         assert_ne!(sys::own_process_object().unwrap(), 0);
         println!("others playing: {}", sys::others_playing());
         let rate: f64 = get(device, b"nsrt", sys::GLOBAL).unwrap();
+        println!("{:?}", sys::output(device));
         let (outputs, _) = read_streams(device, OUTPUT).unwrap();
         let (inputs, _) = read_streams(device, INPUT).unwrap();
         println!("rate {rate}, outputs {outputs:?}, inputs {inputs:?}");
         assert!(outputs.iter().all(StreamFormat::is_f32));
+    }
+
+    /// Creates the tap and the aggregate device but starts no IO, so nothing is recorded or muted.
+    #[test]
+    #[ignore = "creates a tap and an aggregate device on this machine"]
+    fn formats_without_io() {
+        sys::use_hal_notification_thread();
+        let device = sys::default_output_device().unwrap();
+        let tap = open_tap(device, false).unwrap();
+        let uid = format!("io.github.ngboom.test.{}", std::process::id());
+        let aggregate = Aggregate::new(device, &tap, &uid).unwrap();
+        println!("{:?}", sys::output(device));
+        for wait in [0, 100, 1000, 1500] {
+            std::thread::sleep(Duration::from_millis(wait));
+            let rate = |id| get::<f64>(id, b"nsrt", sys::GLOBAL);
+            println!("after {wait} ms more");
+            println!("  device    {:?}", rate(device));
+            println!("  aggregate {:?}", rate(aggregate.0));
+            println!(
+                "  tap       {:?}",
+                get::<StreamFormat>(tap.0, b"tfmt", sys::GLOBAL)
+            );
+            println!(
+                "  inputs    {:?}",
+                read_streams(aggregate.0, INPUT).map(|s| s.0)
+            );
+            println!(
+                "  outputs   {:?}",
+                read_streams(aggregate.0, OUTPUT).map(|s| s.0)
+            );
+            println!("  layout    {:?}", Layout::read(device, aggregate.0, tap.0));
+        }
     }
 }

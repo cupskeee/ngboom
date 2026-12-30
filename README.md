@@ -17,8 +17,8 @@ limiter. On macOS it processes all system audio without installing a driver.
 Linux and Windows are next.
 
 > [!NOTE]
-> Ngboom is at an early stage. It has no graphical interface or ready-made
-> download yet, and settings and interfaces may still change.
+> Ngboom is at an early stage. The menu bar app is new and there is no ready-made
+> download yet. Settings and interfaces may still change.
 
 ## Features
 
@@ -29,7 +29,9 @@ Linux and Windows are next.
   output device stays the same.
 - **Light.** In a first live test it used about 0.8% of one core and 17 MB of
   memory.
-- **Live settings.** Edit a text file while it runs and hear the change.
+- **In the menu bar on macOS.** Boost, presets and the equalizer are one click away.
+- **Live settings.** From the command line, edit a text file while it runs and hear
+  the change.
 - **Usable elsewhere.** Process WAV files offline, or use the engine from Rust
   or C.
 
@@ -43,7 +45,7 @@ Linux and Windows are next.
 
 ## Get started
 
-You need [Rust](https://rustup.rs) 1.88 or later.
+You need [Rust](https://rustup.rs) 1.88 or later, or 1.95 for the menu bar app.
 
 ```sh
 git clone https://github.com/cupskeee/ngboom.git
@@ -64,23 +66,32 @@ other extra WAV chunks are not copied.
 
 ### Enhance everything your Mac plays
 
-**Turn the volume down first**, to about 10%. Then build the app and start it
-for 20 seconds:
+**Turn the volume down first**, to about 10%. Then build the app and open it:
 
 ```sh
 crates/ngboom-macos/packaging/bundle.sh
-open -n --stdout /tmp/ngboom.log --stderr /tmp/ngboom.log \
-    dist/Ngboom.app --args run --seconds 20 --preset bass --boost 3
+open dist/Ngboom.app
 ```
+
+An arch appears in the menu bar. It has a dot when Ngboom is on. Click it for the
+controls; right-click it to turn Ngboom off or quit.
 
 macOS asks for permission to record system audio, because that is how Ngboom
 receives the sound. The audio is processed in memory, and never saved or sent
 anywhere.
 
+To run the command instead, for 20 seconds:
+
+```sh
+crates/ngboom-macos/packaging/bundle.sh cli
+open -n --stdout /tmp/ngboom.log --stderr /tmp/ngboom.log \
+    "dist/Ngboom CLI.app" --args run --seconds 20 --preset bass --boost 3
+```
+
 Leave out `--seconds` to keep it running, and stop it with
-`pkill -INT -x ngboom`. Always start it through `open`; otherwise macOS gives
-the permission to your terminal instead. [docs/macos.md](docs/macos.md) covers
-the design, an emergency stop and a careful first-run procedure.
+`pkill -INT -x ngboom`. Always start either one through `open`; otherwise macOS
+gives the permission to your terminal instead. [docs/macos.md](docs/macos.md)
+covers the design, an emergency stop and a careful first-run procedure.
 
 ## Settings
 
@@ -137,6 +148,7 @@ sliders and the line is the measured output:
 | --- | --- |
 | [`ngboom-core`](crates/ngboom-core) | The engine. `no_std`, no unsafe code, no allocation or locks; depends only on `libm` |
 | [`ngboom-macos`](crates/ngboom-macos) | Runs system audio through the engine on macOS |
+| [`ngboom-app`](crates/ngboom-app) | The menu bar app, drawn with egui |
 | [`ngboom-ffi`](crates/ngboom-ffi) | C interface, documented in [`ngboom.h`](crates/ngboom-ffi/include/ngboom.h) |
 | [`ngboom-cli`](crates/ngboom-cli) | The `ngboom` command |
 
@@ -145,7 +157,8 @@ sliders and the line is the measured output:
 - [x] Engine, command line and C interface
 - [x] First live processing on macOS
 - [ ] Tests with Bluetooth headphones, device changes and sleep on macOS
-- [ ] macOS menu bar app
+- [x] macOS menu bar app, first version, not yet tested with live sound
+- [ ] Launch at login and a shortcut for on and off
 - [ ] Headphone correction and a night mode
 - [ ] Linux system audio
 - [ ] Windows system audio

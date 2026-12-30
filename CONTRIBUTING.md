@@ -13,7 +13,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-The tests need a C compiler on macOS and Linux. They never start live
+These need Rust 1.95 or later because of the menu bar app; the other crates stay
+usable with 1.88. The tests need a C compiler on macOS and Linux. They never start live
 processing, so they do not touch your system audio.
 
 ## Rules for the code
@@ -27,6 +28,20 @@ processing, so they do not touch your system audio.
 - **Original work only.** Do not submit code, presets or data taken from
   commercial audio software, or found by reverse engineering it. Published
   papers, public formulas and openly licensed data are fine; name the source.
+
+## Working on the menu bar app
+
+`--demo` runs the whole app with made-up sound. It never touches your audio, asks
+for no permission and saves nothing:
+
+```sh
+cargo run -p ngboom-app -- --demo
+```
+
+Its Settings page then has buttons that switch the pretend output and sound. To get a
+picture of one state of the panel, build with `--features shots` and run
+`ngboom-app panel --show blocked --theme dark --shot blocked.png`. The states are listed
+in `window.rs`.
 
 ## Testing live audio on macOS
 

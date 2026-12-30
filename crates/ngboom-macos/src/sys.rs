@@ -132,6 +132,7 @@ unsafe extern "C" {
         encoding: u32,
         external: u8,
     ) -> CfRef;
+    fn CFStringGetCString(string: CfRef, buf: *mut c_char, size: isize, encoding: u32) -> u8;
     fn CFNumberCreate(allocator: CfRef, kind: isize, value: *const c_void) -> CfRef;
     fn CFArrayCreate(
         allocator: CfRef,
@@ -267,6 +268,15 @@ fn get_string(object: ObjectId, selector: &[u8; 4]) -> Result<Cf, Error> {
     Cf::new(value as CfRef)
 }
 
+/// An output device's lasting identifier and the name people see.
+pub fn output(device: ObjectId) -> crate::Output {
+    let text = |selector| get_string(device, selector).ok()?.to_text();
+    crate::Output {
+        uid: text(b"uid ").unwrap_or_default(),
+        name: text(b"lnam").unwrap_or_else(|| "this output".into()),
+    }
+}
+
 /// By default the HAL delivers its notifications through the main run loop, so a program that
 /// never runs one would keep seeing stale device properties. NULL gives the HAL its own thread.
 pub fn use_hal_notification_thread() {
@@ -400,6 +410,8 @@ fn user_cache_dir() -> Result<PathBuf, Error> {
 
 struct Cf(CfRef);
 
+const UTF8: u32 = 0x0800_0100;
+
 impl Cf {
     fn new(value: CfRef) -> Result<Self, Error> {
         if value.is_null() {
@@ -408,8 +420,15 @@ impl Cf {
         Ok(Self(value))
     }
     fn string(s: &str) -> Result<Self, Error> {
-        const UTF8: u32 = 0x0800_0100;
         Self::new(unsafe { CFStringCreateWithBytes(null(), s.as_ptr(), s.len() as isize, UTF8, 0) })
+    }
+    /// The text of a string of up to 1 KB.
+    fn to_text(&self) -> Option<String> {
+        let mut buf = [0u8; 1024];
+        let size = buf.len() as isize;
+        let done = unsafe { CFStringGetCString(self.0, buf.as_mut_ptr().cast(), size, UTF8) };
+        let text = CStr::from_bytes_until_nul(&buf).ok()?.to_str().ok()?;
+        (done != 0).then(|| text.to_owned())
     }
     fn number(n: u32) -> Result<Self, Error> {
         const SINT64: isize = 4;
@@ -470,7 +489,9 @@ struct TapDescription(Id);
 impl TapDescription {
     /// Private stereo mix of every process except `excluded`. With `mute` those processes are
     /// silent at the source while we read the tap; otherwise they stay audible.
-    fn new(excluded: ObjectId, mute: bool) -> Result<Self, Error> {
+    /// With `only`, a device identifier, it is instead what they send to that device's first
+    /// stream, in the format of that stream.
+    fn new(excluded: ObjectId, mute: bool, only: Option<&Cf>) -> Result<Self, Error> {
         const UNMUTED: isize = 0;
         const MUTED_WHEN_TAPPED: isize = 2;
         let excluded = Cf::array(&[&Cf::number(excluded)?])?;
@@ -483,16 +504,28 @@ impl TapDescription {
             let send = objc_msgSend as unsafe extern "C" fn();
             let alloc: extern "C" fn(Id, *const c_void) -> Id = std::mem::transmute(send);
             let init: extern "C" fn(Id, *const c_void, CfRef) -> Id = std::mem::transmute(send);
+            let init_device: extern "C" fn(Id, *const c_void, CfRef, CfRef, isize) -> Id =
+                std::mem::transmute(send);
             let set_object: extern "C" fn(Id, *const c_void, CfRef) = std::mem::transmute(send);
             let set_integer: extern "C" fn(Id, *const c_void, isize) = std::mem::transmute(send);
             let set_bool: extern "C" fn(Id, *const c_void, i8) = std::mem::transmute(send);
 
             // NSArray, NSNumber and NSString are toll-free bridged with their CF types.
-            let object = init(
-                alloc(class, sel_registerName(c"alloc".as_ptr())),
-                sel_registerName(c"initStereoGlobalTapButExcludeProcesses:".as_ptr()),
-                excluded.0,
-            );
+            let new = alloc(class, sel_registerName(c"alloc".as_ptr()));
+            let object = match only {
+                None => init(
+                    new,
+                    sel_registerName(c"initStereoGlobalTapButExcludeProcesses:".as_ptr()),
+                    excluded.0,
+                ),
+                Some(device) => init_device(
+                    new,
+                    sel_registerName(c"initExcludingProcesses:andDeviceUID:withStream:".as_ptr()),
+                    excluded.0,
+                    device.0,
+                    0,
+                ),
+            };
             if object.is_null() {
                 return Err(Error("cannot create a tap description".into()));
             }
@@ -517,12 +550,22 @@ impl Drop for TapDescription {
 pub struct Tap(pub ObjectId);
 
 impl Tap {
-    pub fn new(excluded: ObjectId, mute: bool) -> Result<Self, Error> {
+    /// Everything the Mac plays, mixed to stereo, at a rate that macOS chooses.
+    pub fn global(excluded: ObjectId, mute: bool) -> Result<Self, Error> {
+        Self::new(excluded, mute, None)
+    }
+
+    /// Only what is played on `device`, in the format of its first output stream.
+    pub fn on_device(excluded: ObjectId, mute: bool, device: ObjectId) -> Result<Self, Error> {
+        Self::new(excluded, mute, Some(&get_string(device, b"uid ")?))
+    }
+
+    fn new(excluded: ObjectId, mute: bool, only: Option<&Cf>) -> Result<Self, Error> {
         let create = symbol(c"AudioHardwareCreateProcessTap")?;
         // Never create what could not be destroyed.
         symbol(c"AudioHardwareDestroyProcessTap")?;
         let _pool = Pool::new();
-        let description = TapDescription::new(excluded, mute)?;
+        let description = TapDescription::new(excluded, mute, only)?;
         let mut id = 0;
         let status = unsafe {
             let create: unsafe extern "C" fn(Id, *mut ObjectId) -> i32 =
@@ -714,6 +757,14 @@ mod tests {
     }
 
     #[test]
+    fn strings_come_back() {
+        for text in ["", "Rama\u{2019}s AirPods", "\u{30d8}\u{30c3}\u{30c9}"] {
+            assert_eq!(Cf::string(text).unwrap().to_text().as_deref(), Some(text));
+        }
+        assert_eq!(Cf::string(&"x".repeat(2000)).unwrap().to_text(), None);
+    }
+
+    #[test]
     fn stream_usage_layout() {
         let (data, size) = stream_usage(0xabcd, 1, 2);
         assert_eq!(size, 20);
@@ -733,8 +784,8 @@ mod tests {
     fn tap_description() {
         require_supported_os().unwrap();
         let _pool = Pool::new();
-        let muted = TapDescription::new(42, true).unwrap();
-        let audible = TapDescription::new(42, false).unwrap();
+        let muted = TapDescription::new(42, true, None).unwrap();
+        let audible = TapDescription::new(42, false, None).unwrap();
         for (description, behavior) in [(muted, 2), (audible, 0)] {
             unsafe {
                 let send = objc_msgSend as unsafe extern "C" fn();

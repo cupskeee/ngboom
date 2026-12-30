@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleExecutable</key>
-	<string>ngboom</string>
+	<string>ngboom-app</string>
 	<key>CFBundleIdentifier</key>
 	<string>io.github.ngboom</string>
 	<key>CFBundleInfoDictionaryVersion</key>
@@ -14,7 +14,7 @@
 	<string>Ngboom</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
-	<!-- bundle.sh replaces both versions with the crate version. -->
+	<!-- bundle.sh fills in both versions, and the names for the command line bundle. -->
 	<key>CFBundleShortVersionString</key>
 	<string>0.0.0</string>
 	<key>CFBundleVersion</key>

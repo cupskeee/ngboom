@@ -1,6 +1,13 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# The app needs a newer Rust, so a plain `cargo build` leaves it out.
+default-members = [
+    "crates/ngboom-cli",
+    "crates/ngboom-core",
+    "crates/ngboom-ffi",
+    "crates/ngboom-macos",
+]
 
 [workspace.package]
 version = "0.1.0"

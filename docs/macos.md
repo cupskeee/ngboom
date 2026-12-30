@@ -3,7 +3,9 @@
 `crates/ngboom-macos` processes everything the Mac plays, using Core Audio process taps
 (macOS 14.2 or later). It needs no driver and no change to the default output device.
 
-**Status:** two live tests so far (2026-12-29, macOS 27.2.1, built-in speakers at 48 kHz, about 60 seconds each).
+**Status:** three live tests so far. The latest (2026-12-30) used the menu bar app with a MOMENTUM 4 over Bluetooth at
+44.1 kHz and the Bass Lift preset without boost: turning it on and off was clearly audible, with no crackling, echo or
+gaps noticed. The first two (2026-12-29, macOS 27.2.1) used the built-in speakers at 48 kHz for about 60 seconds each.
 Neutral settings: the prompt named Ngboom and sound was processed at an unchanged level. Bass preset with +3 dB boost:
 quiet parts rose by 3.2 to 3.6 dB and loud parts were held at the -1 dB ceiling. Both stopped by themselves.
 Items marked *(to verify)* are still assumptions.
@@ -34,8 +36,12 @@ all other processes --> tap (stereo mix, muted at the source while read)
   going on would feed our output back into the input.
 - When processing, the tap uses `CATapMutedWhenTapped`: apps are silenced only while the tap is being read. The tap and
   the aggregate device are private, so normal audio should return if the process dies *(to verify)*.
-- The tap is global. Audio that apps send to a device other than the default one is also captured and
+- The tap is normally global. Audio that apps send to a device other than the default one is also captured and
   comes out of the default device.
+- **A tap on the device itself when the rates differ.** The global tap can run at another rate than the output:
+  48 kHz with a MOMENTUM 4 playing at 44.1 kHz over Bluetooth. If the device has one mono or stereo stream, the tap is
+  then made for that device, which gives it the device's rate. Audio sent to other devices is left alone in that case.
+  Heard working on 2026-12-30.
 - The default output device is the aggregate's clock, and the tap is resampled to follow it.
 
 ### Callback
@@ -76,9 +82,9 @@ run. `Session::start` therefore asks the HAL to use its own thread for this proc
 
 - macOS below 14.2. The tap functions are looked up at run time, so the program still loads there and
   can say so.
-- The tap, the aggregate device and the output device do not all report the same sample rate. Drift
-  compensation may well handle this, but it is refused until tested *(to verify with a 44.1 kHz or
-  96 kHz device)*.
+- The tap, the aggregate device and the output device do not all report the same sample rate, even with a tap on the
+  device itself. Drift compensation may well handle this, but it is refused until tested. This leaves out devices with
+  more than two channels or several streams whose rate differs from the global tap's.
 - Streams that are not 32-bit float.
 - Output devices that cannot be part of an aggregate device, which may include Multi-Output Devices
   *(to verify)*.
@@ -113,22 +119,39 @@ Reading a tap needs the "System Audio Recording" permission.
   the app itself responsible; this does not work for a bare executable [3]. Developers report that the same tool
   prompts from Apple's Terminal, but gets no prompt and silence from some other terminals and from apps that spawn it [4].
 
-So run the bundle through `open`, not `target/release/ngboom` and not `Ngboom.app/Contents/MacOS/ngboom`.
+So run the bundle through `open`, not a program in `target/release` or `Contents/MacOS`.
 
 `bundle.sh` signs ad hoc. Such a signature has no stable identity, so expect to grant the permission again after a
 rebuild *(to verify)*. A release needs a Developer ID signature and notarization.
 
-## Build the bundle
+## The menu bar app
+
+`crates/ngboom-app` runs as two processes. The one with the menu bar icon owns the settings and the audio session. The
+panel is a second process that ends when it closes, because drawing a window takes 50 to 170 MB.
+
+- **The panel only asks.** It sends all settings with the revision it last saw. If the menu bar process has changed
+  something since, it refuses and sends its own back. So a panel that is being dragged cannot bring back a boost that was
+  just turned off.
+- **A new output device never gets a boost above +6 dB.** `Session::open` takes a function that is called with the output
+  before anything plays on it, and settings stored there apply from the first sample.
+- **Turning off** bypasses at once and closes the session after 30 seconds.
+- **"Can't hear your Mac"** appears if another process has had audio output running for 5 seconds and nothing was heard
+  since the app started. An app that plays pure silence looks the same.
+- Settings are kept in `~/Library/Application Support/Ngboom/settings.conf`.
+
+## Build the bundles
 
 ```
-crates/ngboom-macos/packaging/bundle.sh
+crates/ngboom-macos/packaging/bundle.sh       # dist/Ngboom.app, the menu bar app
+crates/ngboom-macos/packaging/bundle.sh cli   # dist/Ngboom CLI.app, the command
 ```
 
-This writes `dist/Ngboom.app`. It does not start it.
+This does not start them. macOS treats them as two apps, so each asks for the permission.
 
 ## Manual live test
 
-A person must be at the Mac. Save your work and leave any call first.
+A person must be at the Mac. Save your work and leave any call first. The steps use the command, which writes a log. For
+the menu bar app, use `open dist/Ngboom.app --args --seconds 60`, and `killall -9 ngboom-app` as the emergency stop.
 
 **Before starting**
 
@@ -145,7 +168,7 @@ A person must be at the Mac. Save your work and leave any call first.
 7. Start the bundle. `--seconds` makes it stop by itself:
 
    ```
-   open -n --stdout /tmp/ngboom.log --stderr /tmp/ngboom.log dist/Ngboom.app --args run --seconds 60
+   open -n --stdout /tmp/ngboom.log --stderr /tmp/ngboom.log "dist/Ngboom CLI.app" --args run --seconds 60
    ```
 
    The log gets a status line every 5 seconds (`in` is `input_peak`) and any warnings, including one for `faults`.
@@ -180,7 +203,7 @@ A person must be at the Mac. Save your work and leave any call first.
 
 **Permission denied**
 
-11. `tccutil reset AudioCapture io.github.ngboom`, start again with `--seconds 60` and choose *Don't Allow*. Apps should
+11. `tccutil reset AudioCapture io.github.ngboom.cli`, start again with `--seconds 60` and choose *Don't Allow*. Apps should
     stay audible, and the log should keep saying "waiting for sound" and point to the permission. Then stop.
 
 **Clean up**
